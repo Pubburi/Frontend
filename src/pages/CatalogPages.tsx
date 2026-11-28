@@ -565,6 +565,7 @@ export function ProductDetailPage() {
 }
 type ReviewEdit = Review & { initialRating: number; tagsDraft?: string[]; invalidBody?: boolean }
 type ReviewFocus = { editing: ReviewEdit | null; account: object; view: object; locationKey: string; source: HTMLElement; row: HTMLElement }
+const reviewHeadingId = 'product-reviews'
 function ProductDetail({ id }: { id: string }) {
   const session = useSession()
   const ui = useUi()
@@ -597,6 +598,7 @@ function ProductDetail({ id }: { id: string }) {
   const [account, setAccount] = useState({ auth, id: session.data?.id, role: session.data?.role, transitioning })
   const currentAccount = useRef(account)
   const reviewHeading = useRef<HTMLHeadingElement>(null)
+  const handledReviewHeading = useRef<string | null>(null)
   const reviewBody = useRef<HTMLTextAreaElement>(null)
   const editBody = useRef<HTMLTextAreaElement>(null)
   const focusIntent = useRef<ReviewFocus | null>(null)
@@ -636,6 +638,28 @@ function ProductDetail({ id }: { id: string }) {
     queryKey: ['catalog', 'product', id],
     queryFn: () => api.product(id),
   })
+  const reviewHeadingReady = product.isSuccess && product.fetchStatus === 'idle' && product.data.id === Number(id)
+  useLayoutEffect(() => {
+    const key = location.key
+    if (location.hash !== `#${reviewHeadingId}` || handledReviewHeading.current === key) return
+    const discard = () => { handledReviewHeading.current = key }
+    const interactions = ['keydown', 'pointerdown', 'wheel']
+    for (const event of interactions) window.addEventListener(event, discard, { capture: true, once: true, passive: true })
+    // The shared hash handler may run before this product has been loaded after login.
+    const frame = reviewHeadingReady ? requestAnimationFrame(() => {
+      const heading = reviewHeading.current
+      if (!heading || handledReviewHeading.current === key) return
+      discard()
+      const active = document.activeElement
+      if (active !== document.body && active !== heading) return
+      if (active !== heading) heading.focus({ preventScroll: true })
+      heading.scrollIntoView({ block: 'start', behavior: 'instant' })
+    }) : null
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame)
+      for (const event of interactions) window.removeEventListener(event, discard, true)
+    }
+  }, [location.key, location.hash, reviewHeadingReady])
   const comments = useQuery<ReviewPage>({
     queryKey: ['reviews', id, sort, page],
     queryFn: () => api.comments(id, { page, size: 10, sort, includeSummary: true, includeTasteTags: true }),
@@ -851,7 +875,7 @@ function ProductDetail({ id }: { id: string }) {
             <div className="comment-title">
               <div>
                 <p className="section-kicker">Reviews</p>
-                <h2 ref={reviewHeading} tabIndex={-1}>
+                <h2 id={reviewHeadingId} ref={reviewHeading} tabIndex={-1}>
                   회원 후기 {!comments.isError && !comments.isFetching && comments.data && <span>{comments.data.total}</span>}
                 </h2>
               </div>
@@ -933,7 +957,7 @@ function ProductDetail({ id }: { id: string }) {
                 <p>로그인하고 이 상품의 후기를 남겨보세요.</p>
                 <Link
                   className="btn btn-outline-dark btn-sm"
-                  to={`/account?${new URLSearchParams({ redirect: location.pathname + location.search })}`}
+                  to={`/account?${new URLSearchParams({ redirect: `${location.pathname}${location.search}#${reviewHeadingId}` })}`}
                 >
                   로그인
                 </Link>

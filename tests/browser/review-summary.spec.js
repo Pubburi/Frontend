@@ -549,10 +549,12 @@ for (const width of [390, 1440]) for (const operation of ['create', 'edit', 'del
   await page.getByRole('heading', { name: '회원 후기 1', exact: true }).focus(); await page.keyboard.press('Tab')
   await expect(page.getByRole('combobox', { name: '후기 정렬', exact: true })).toBeFocused()
   await page.keyboard.press('Tab'); await expect(login).toBeFocused(); await page.keyboard.press('Enter')
-  await expect(page).toHaveURL((url) => url.pathname === '/account' && url.searchParams.get('redirect') === '/products/901?source=expired-review')
+  await expect(page).toHaveURL((url) => url.pathname === '/account' && url.searchParams.get('redirect') === '/products/901?source=expired-review#product-reviews')
   await page.getByLabel('아이디', { exact: true }).fill('member'); await page.getByLabel('비밀번호', { exact: true }).fill('fixture-pass')
   await page.locator('.auth-form').getByRole('button', { name: '로그인', exact: true }).press('Enter')
-  await expect(page).toHaveURL('/products/901?source=expired-review')
+  await expect(page).toHaveURL('/products/901?source=expired-review#product-reviews')
+  await expect(page.getByRole('heading', { name: '회원 후기 1', exact: true })).toBeFocused()
+  await expect(form.getByLabel('후기', { exact: true })).toBeInViewport()
   await expect(form.getByLabel('후기', { exact: true })).toHaveValue('')
   await expect(form.getByLabel('느낀 맛 태그 1', { exact: true })).toHaveCount(0)
   expect(writes()).toHaveLength(1)
@@ -572,6 +574,80 @@ for (const width of [390, 1440]) for (const operation of ['create', 'edit', 'del
     await expect(page.locator('.comment-row > p')).toContainText(operation === 'edit' ? ['다시 로그인한 뒤 직접 작성한 후기'] : ['다시 로그인한 뒤 직접 작성한 후기', '회원 평가 1'])
   }
   expect(writes()).toHaveLength(2)
+})
+
+test('390px에서 후기 로그인 뒤 같은 상품 후기 제목과 작성 영역으로 돌아온다', async ({ page, reviewsApi }) => {
+  reviewsApi.user = null
+  reviewsApi.reviews = [review(1, 4)]
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/products/901?source=guest-review')
+  const section = page.locator('.comment-box')
+  await section.getByRole('link', { name: '로그인', exact: true }).click()
+  const login = page.locator('.auth-form')
+  await login.getByLabel('아이디', { exact: true }).fill('member')
+  await login.getByLabel('비밀번호', { exact: true }).fill('fixture-pass')
+  await login.getByRole('button', { name: '로그인', exact: true }).click()
+  await expect(page).toHaveURL('/products/901?source=guest-review#product-reviews')
+  await expect(section.getByRole('heading', { name: '회원 후기 1', exact: true })).toBeFocused()
+  const body = section.getByLabel('후기', { exact: true })
+  await expect(body).toBeInViewport()
+  await expect(section.locator('.comment-row > p')).toHaveText('회원 평가 1')
+  await page.keyboard.press('Tab')
+  await expect(section.getByRole('combobox', { name: '후기 정렬', exact: true })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(section.locator('.comment-form').getByRole('combobox', { name: '평점', exact: true })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(body).toBeFocused()
+  expect(reviewsApi.calls.filter((call) => call.path === '/api/comments' && call.method === 'POST')).toHaveLength(0)
+})
+
+for (const interruption of ['이미 옮긴 초점', '먼저 한 클릭', '다른 상품']) test(`늦은 후기 복귀는 ${interruption}을 되돌리지 않음`, async ({ page, reviewsApi }) => {
+  reviewsApi.user = null
+  await page.goto('/products/901?source=delayed-review')
+  await page.locator('.comment-box').getByRole('link', { name: '로그인', exact: true }).press('Enter')
+  const login = page.locator('.auth-form')
+  await login.getByLabel('아이디', { exact: true }).fill('member')
+  await login.getByLabel('비밀번호', { exact: true }).fill('fixture-pass')
+  let release, started = false, delivered = false
+  const hold = new Promise((resolve) => { release = resolve })
+  await page.route('**/api/products/901', async (route) => {
+    started = true
+    await hold
+    await route.fallback()
+    delivered = true
+  })
+  try {
+    await login.getByRole('button', { name: '로그인', exact: true }).press('Enter')
+    await expect(page).toHaveURL('/products/901?source=delayed-review#product-reviews')
+    await expect.poll(() => started).toBe(true)
+    let focus
+    if (interruption === '이미 옮긴 초점') {
+      focus = page.locator('.brand')
+      await focus.focus()
+    } else if (interruption === '먼저 한 클릭') {
+      await expect(page.getByRole('status', { name: '상품 상세를 불러오는 중입니다.', exact: true })).toBeVisible()
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+      // Use the header gutter so the pointer interaction leaves focus unclaimed.
+      await page.getByRole('banner').click({ position: { x: 2, y: 2 } })
+      expect(await page.evaluate(() => document.activeElement === document.body && scrollY === 0)).toBe(true)
+    } else {
+      await page.evaluate(() => {
+        history.pushState({ key: 'review-login-other-product' }, '', '/products/902?source=next-review')
+        dispatchEvent(new PopStateEvent('popstate'))
+      })
+      focus = page.getByRole('spinbutton', { name: '후기 표본 902 수량', exact: true })
+      await focus.focus()
+    }
+    release()
+    await expect.poll(() => delivered).toBe(true)
+    const reviewBody = page.locator('.comment-form').getByLabel('후기', { exact: true })
+    await expect(reviewBody).toBeEnabled()
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    if (focus) await expect(focus).toBeFocused()
+    else expect(await page.evaluate(() => document.activeElement === document.body && scrollY === 0)).toBe(true)
+    if (interruption === '다른 상품') await expect(page).toHaveURL('/products/902?source=next-review')
+    expect(reviewsApi.calls.filter((call) => call.path === '/api/comments' && call.method === 'POST')).toHaveLength(0)
+  } finally { release() }
 })
 
 for (const operation of ['edit', 'delete']) test(`후기 ${operation}403은 세션과 편집·대화상자를 유지하고 명시적 재시도로 처리`, async ({ page, reviewsApi }) => {
