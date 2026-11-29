@@ -133,7 +133,7 @@ function AdminPanel({
   const editInput = useRef<HTMLInputElement>(null)
   const editFocus = useRef<AdminEditFocusIntent | null>(null)
   const memberEditTrigger = useRef<HTMLButtonElement | null>(null)
-  const memberHeading = useRef<HTMLHeadingElement>(null)
+  const sectionHeading = useRef<HTMLHeadingElement>(null)
   const memberSaveFocus = useRef<{ draft: Draft; source: HTMLElement; submitter: HTMLButtonElement; form: HTMLFormElement; target: HTMLButtonElement | null } | null>(null)
   const currentEditor = useRef({ draft, locationKey: location.key })
   currentEditor.current = { draft, locationKey: location.key }
@@ -155,6 +155,7 @@ function AdminPanel({
     })
   }, [draft.revision, location.key, client, user])
   const [deleting, setDeleting] = useState<Item | null>(null)
+  const deleteFocus = useRef<{ item: Item; locationKey: string; removed: boolean } | null>(null)
   const [expanded, setExpanded] = useState<number | null>(null)
   const [featureProduct, setFeatureProduct] = useState<Product | null>(null)
   const featureTrigger = useRef<HTMLButtonElement | null>(null)
@@ -178,7 +179,7 @@ function AdminPanel({
       account?.role === 'ADMIN' && !['login', 'join', 'logout', 'settings-password'].some((key) => useUi.getState().pending[key])
   }
   function returnMemberFocus(trigger: HTMLButtonElement | null) {
-    const target = trigger?.isConnected ? trigger : memberHeading.current
+    const target = trigger?.isConnected ? trigger : sectionHeading.current
     target?.focus({ preventScroll: true })
     target?.scrollIntoView({ block: 'center', behavior: 'instant' })
   }
@@ -287,7 +288,7 @@ function AdminPanel({
             }
           }
           if (keyboard && ownsMemberEdit(submitted, savedAccount) && keyboard.form.isConnected && document.activeElement === keyboard.form) {
-            anchor = memberHeading.current
+            anchor = sectionHeading.current
             anchor?.focus({ preventScroll: true })
           }
           await refresh()
@@ -309,6 +310,19 @@ function AdminPanel({
     setDraft((current) =>
       current === submitted ? emptyDraft() : current,
     )
+  }
+  function openDelete(item: Item, event: MouseEvent<HTMLButtonElement>) {
+    deleteFocus.current = event.detail === 0 && document.activeElement === event.currentTarget
+      ? { item, locationKey: location.key, removed: false }
+      : null
+    setDeleting(item)
+  }
+  function deleteFocusFallback() {
+    const intent = deleteFocus.current
+    if (!intent?.removed || intent.item !== deleting || intent.locationKey !== currentEditor.current.locationKey || !ownsAdminSession()) return null
+    const heading = sectionHeading.current
+    heading?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    return heading
   }
   async function remove() {
     if (!deleting || !user) return
@@ -340,6 +354,7 @@ function AdminPanel({
       await client.cancelQueries({ queryKey: ['admin', user.id, tab] })
       const latestAuth = client.getQueryCache().find({ queryKey: ['session'], exact: true })
       if (latestAuth !== authOwner || latestAuth.state.data !== user || latestAuth.state.status !== 'success') return
+      if (deleteFocus.current?.item === deleting) deleteFocus.current.removed = true
       ui.status(`${labels[tab]} 정보가 삭제되었습니다.`)
       client.setQueriesData<Page<Item>>({ queryKey: ['admin', user.id, tab] }, (data) => {
         if (!data || !data.items.some((item) => idOf(item) === id)) return data
@@ -442,7 +457,7 @@ function AdminPanel({
       <section className="admin-panel">
         <div className="admin-section-heading">
           <div>
-            <h2 ref={memberHeading} tabIndex={tab === 'users' ? -1 : undefined}>{tab === 'comments' ? '후기' : labels[tab]} 관리</h2>
+            <h2 ref={sectionHeading} tabIndex={-1}>{tab === 'comments' ? '후기' : labels[tab]} 관리</h2>
             <p>현재 목록을 확인하고 필요한 항목을 선택하세요.</p>
           </div>
           <div className="admin-list-tools">
@@ -649,7 +664,7 @@ function AdminPanel({
                         </button>
                         <button
                           className="btn btn-sm btn-outline-danger"
-                          onClick={() => setDeleting(item)}
+                          onClick={(event) => openDelete(item, event)}
                         >
                           삭제
                         </button>
@@ -740,7 +755,7 @@ function AdminPanel({
                     <button
                       className="btn btn-sm btn-outline-danger"
                       disabled={tab === 'users' && id === user?.id}
-                      onClick={() => setDeleting(item)}
+                      onClick={(event) => openDelete(item, event)}
                     >
                       삭제
                     </button>
@@ -761,6 +776,7 @@ function AdminPanel({
           pending={ui.pending[deleteKey]}
           onCancel={() => setDeleting(null)}
           onConfirm={remove}
+          fallbackFocus={deleteFocusFallback}
         />
       )}
     </>
