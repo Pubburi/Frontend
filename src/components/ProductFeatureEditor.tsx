@@ -4,6 +4,7 @@ import { api, ApiClientError } from '../services/api'
 import { useUi } from '../state/ui'
 import {
   buildFeaturePayload,
+  FeatureSourceUrlError,
   featureQueryKey,
   featureSaveKey,
   featuresToDraft,
@@ -86,6 +87,9 @@ function FeatureForm({
   onSessionExpired: () => void
 }) {
   const [draft, setDraft] = useState(() => featuresToDraft(initial))
+  const [sourceUrlError, setSourceUrlError] = useState<string | null>(null)
+  const sourceUrlInput = useRef<HTMLInputElement>(null)
+  const sourceUrlErrorId = useId()
   const client = useQueryClient()
   const ui = useUi()
   const pending = ui.pending[featureSaveKey(userId, product.id)]
@@ -103,9 +107,15 @@ function FeatureForm({
     try {
       payload = buildFeaturePayload(submitted)
     } catch (error) {
-      ui.error(error)
+      if (error instanceof FeatureSourceUrlError) {
+        setSourceUrlError(error.message)
+        const input = sourceUrlInput.current
+        input?.focus({ preventScroll: true })
+        input?.scrollIntoView({ block: 'center', behavior: 'instant' })
+      } else ui.error(error)
       return
     }
+    setSourceUrlError(null)
     const result = await ui.run(
       featureSaveKey(userId, product.id),
       async () => {
@@ -194,13 +204,20 @@ function FeatureForm({
       <label className="field-group">
         <span>출처 URL (선택)</span>
         <input
+          ref={sourceUrlInput}
           className="form-control"
           aria-label="출처 URL"
+          aria-invalid={Boolean(sourceUrlError) || undefined}
+          aria-describedby={sourceUrlError ? sourceUrlErrorId : undefined}
           type="url"
           maxLength={1000}
           value={draft.sourceUrl}
-          onChange={(e) => setDraft({ ...draft, sourceUrl: e.target.value })}
+          onChange={(e) => {
+            setDraft({ ...draft, sourceUrl: e.target.value })
+            setSourceUrlError(null)
+          }}
         />
+        {sourceUrlError && <small id={sourceUrlErrorId} className="danger-text" role="alert">{sourceUrlError}</small>}
       </label>
       <label className="field-group">
         <span>공개 검수 메모 (선택)</span>
@@ -227,7 +244,10 @@ function FeatureForm({
         <button
           className="btn btn-outline-secondary"
           type="button"
-          onClick={() => setDraft(featuresToDraft(unknownFeatures()))}
+          onClick={() => {
+            setDraft(featuresToDraft(unknownFeatures()))
+            setSourceUrlError(null)
+          }}
         >
           모두 미확인으로
         </button>

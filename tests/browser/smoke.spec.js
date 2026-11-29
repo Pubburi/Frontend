@@ -1531,6 +1531,53 @@ test('특성 조회·권한·필드 오류는 빈 저장으로 숨기지 않고 
   expect(writes).toBe(3)
 })
 
+for (const width of [390, 1440]) test(`상품 특성의 출처 URL 오류는 ${width}px에서 입력을 보존하고 해당 필드로 복귀`, async ({ page, api }) => {
+  api.user = api.users.find((user) => user.id === 'admin')
+  const original = { ...unknownFeatures(901), tasteTags: [], sourceName: '직접 검수한 자료' }
+  api.features[901] = structuredClone(original)
+  const writes = () => api.calls.filter((call) => call.method === 'PUT' && call.path === '/admin/products/901/features')
+  await page.setViewportSize({ width, height: 844 })
+  await page.goto('/admin')
+  await page.locator('.table-row').filter({ hasText: '시험 탁주' }).getByRole('button', { name: '특성 편집', exact: true }).press('Enter')
+  const form = page.getByRole('form', { name: '시험 탁주 상품 특성' })
+  const description = form.getByLabel('상품 설명', { exact: true })
+  const source = form.getByLabel('출처 URL', { exact: true })
+  const save = form.getByRole('button', { name: '특성 저장', exact: true })
+  const error = form.getByRole('alert')
+  await description.fill('수정 중인 검수 설명')
+  await source.fill('relative/source')
+  expect(await source.evaluate((input) => input.validity.typeMismatch)).toBe(true)
+  await save.press('Enter')
+  await expect(source).toBeFocused()
+  await expect(error).toHaveCount(0)
+  expect(writes()).toHaveLength(0)
+
+  await source.fill('ftp://example.test/facts')
+  expect(await source.evaluate((input) => input.validity.valid)).toBe(true)
+  await save.press('Enter')
+  await expect(source).toBeFocused()
+  await expect(source).toBeInViewport({ ratio: 1 })
+  await expect(source).toHaveAttribute('aria-invalid', 'true')
+  await expect(source).toHaveValue('ftp://example.test/facts')
+  await expect(error).toHaveText('출처 URL은 계정 정보 없는 http 또는 https 주소로 입력해 주세요.')
+  await expect(source).toHaveAccessibleDescription('출처 URL은 계정 정보 없는 http 또는 https 주소로 입력해 주세요.')
+  await expect(description).toHaveValue('수정 중인 검수 설명')
+  await expect(form.getByLabel('맛 태그 확인 상태')).toHaveValue('empty')
+  await expect(form.getByLabel('출처명', { exact: true })).toHaveValue(original.sourceName)
+  expect(writes()).toHaveLength(0)
+  expect(api.features[901]).toEqual(original)
+
+  await source.fill('https://example.test/facts')
+  await expect(source).not.toHaveAttribute('aria-invalid')
+  await expect(source).not.toHaveAttribute('aria-describedby')
+  await expect(error).toHaveCount(0)
+  await save.press('Enter')
+  await expect(page.getByRole('status').filter({ hasText: '시험 탁주 특성이 저장되었습니다.' })).toBeVisible()
+  const { productId, ...expected } = { ...original, description: '수정 중인 검수 설명', sourceUrl: 'https://example.test/facts' }
+  expect(writes().map(({ body }) => body)).toEqual([expected])
+  expect(api.features[productId]).toEqual({ productId, ...expected })
+})
+
 test('특성 조회 중 다른 상품을 열면 이전 오류가 새 초안을 덮지 않음', async ({ page, api }) => {
   api.user = api.users.find((user) => user.id === 'admin')
   let release

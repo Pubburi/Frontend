@@ -36,6 +36,8 @@ export const featureQueryKey = (userId: string, productId: number) =>
 export const featureSaveKey = (userId: string, productId: number) =>
   `admin-product-features-${userId}-${productId}`
 
+export class FeatureSourceUrlError extends Error {}
+
 function optionalText(text: string, max: number, label: string) {
   const value = text.trim()
   if (value.length > max)
@@ -80,7 +82,7 @@ export function buildFeaturePayload(draft: FeatureDraft): ProductFeatureValues {
       )
         throw new Error('invalid source URL')
     } catch {
-      throw new Error(
+      throw new FeatureSourceUrlError(
         '출처 URL은 계정 정보 없는 http 또는 https 주소로 입력해 주세요.',
       )
     }
