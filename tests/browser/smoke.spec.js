@@ -4275,13 +4275,14 @@ for (const reentry of ['same-url', 'new-target']) {
         await page.getByRole('link', { name: '시험 탁주', exact: true }).click()
         await page.locator('.login-prompt').getByRole('link', { name: '로그인', exact: true }).click()
       }
-      const target = reentry === 'same-url' ? '/cart' : '/products/901'
+      const target = reentry === 'same-url' ? '/cart' : '/products/901#product-reviews'
       await expect(page).toHaveURL((url) => url.pathname === '/account' && url.searchParams.get('redirect') === target)
       await expect(page.getByLabel('아이디', { exact: true })).toBeDisabled()
       release()
       await expect(page.locator('.user-name')).toHaveText('시험회원님')
       await expect(page).toHaveURL(target)
       await expect(page.getByRole('heading', { name: reentry === 'same-url' ? '장바구니' : '시험 탁주', exact: true })).toBeVisible()
+      if (reentry === 'new-target') await expect(page.locator('#product-reviews')).toBeFocused()
       expect(api.calls.filter((call) => call.path === '/auth/login' && call.method === 'POST')).toHaveLength(1)
     } finally { release() }
   })
