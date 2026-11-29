@@ -12,7 +12,7 @@ import { categories } from '../catalog'
 import { useSession } from '../queries'
 import { useAccountCart } from '../state/accountCart'
 import { useComparison } from '../state/comparison'
-import { comparisonUrl } from '../comparison'
+import { comparisonUrl, parseComparison } from '../comparison'
 import { useUi } from '../state/ui'
 import { ProductFavorite } from '../components/FavoriteAction'
 import { SearchTagFields } from '../components/SearchTagFields'
@@ -96,6 +96,15 @@ export type ProductOrigin = {
   suggestionQuery?: string
 }
 
+export type ComparisonDetailOrigin = {
+  key: string
+  url: string
+  productId: number
+  top: number
+  keyboard: boolean
+  scrollLeft: number
+}
+
 export function productOriginForProduct(origin: ProductOrigin | undefined, productId: string | undefined) {
   if (!origin || typeof origin.key !== 'string' || typeof origin.url !== 'string' ||
     !Number.isSafeInteger(origin.productId) || origin.productId < 1 || String(origin.productId) !== productId ||
@@ -108,7 +117,16 @@ export function productOriginForProduct(origin: ProductOrigin | undefined, produ
   return productThemes.some((theme) => theme.id === origin.theme) ? origin : null
 }
 
-function opensInSameTab(event: MouseEvent<HTMLAnchorElement>) {
+export function comparisonDetailOriginForProduct(origin: ComparisonDetailOrigin | undefined, productId: string | undefined) {
+  if (!origin || typeof origin.key !== 'string' || typeof origin.url !== 'string' ||
+    !Number.isSafeInteger(origin.productId) || origin.productId < 1 || String(origin.productId) !== productId ||
+    !Number.isFinite(origin.top) || typeof origin.keyboard !== 'boolean' ||
+    !Number.isFinite(origin.scrollLeft) || origin.scrollLeft < 0) return null
+  const match = /^\/compare\/?(\?[^#]+)(?:#.*)?$/.exec(origin.url)
+  return match && parseComparison(new URLSearchParams(match[1])).ids.includes(origin.productId) ? origin : null
+}
+
+export function opensInSameTab(event: MouseEvent<HTMLAnchorElement>) {
   return event.button === 0 && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 }
 
@@ -575,11 +593,14 @@ function ProductDetail({ id }: { id: string }) {
   const navigate = useNavigate()
   const productOrigin = productOriginForProduct(location.state?.catalogProductOrigin, id)
   const catalogOrigin = productOrigin?.theme === undefined && productOrigin?.suggestionQuery === undefined ? productOrigin : null
+  const comparisonFrom = comparisonDetailOriginForProduct(location.state?.comparisonDetailFrom, id)
+  const returnUrl = productOrigin?.url ?? comparisonFrom?.url
   const returnLabel = productOrigin?.suggestionQuery !== undefined ? '검색 제안으로 돌아가기' :
-    productOrigin?.theme ? '테마 목록으로 돌아가기' : catalogOrigin ? '검색 결과로 돌아가기' : '전체 주류 보기'
-  function catalogLink(className: string) {
-    return <Link className={className} to={productOrigin?.url ?? '/products'} onClick={(event) => {
-      if (!productOrigin || !opensInSameTab(event)) return
+    productOrigin?.theme ? '테마 목록으로 돌아가기' : catalogOrigin ? '검색 결과로 돌아가기' :
+    comparisonFrom ? '비교표로 돌아가기' : '전체 주류 보기'
+  function returnLink(className: string) {
+    return <Link className={className} to={returnUrl ?? '/products'} onClick={(event) => {
+      if (!returnUrl || !opensInSameTab(event)) return
       event.preventDefault()
       navigate(-1)
     }}>{returnLabel}</Link>
@@ -804,7 +825,7 @@ function ProductDetail({ id }: { id: string }) {
         title="상품을 찾을 수 없습니다"
         description="판매가 종료되었거나 존재하지 않는 상품입니다."
       >
-        {catalogLink('btn btn-dark')}
+        {returnLink('btn btn-dark')}
       </Empty>
     ) : (
       <Empty icon="!" title="상품을 불러오지 못했습니다">
@@ -820,7 +841,7 @@ function ProductDetail({ id }: { id: string }) {
     <>
       <section className="view detail-layout catalog-detail">
         <header className="catalog-detail-heading detail-copy">
-          {catalogLink('text-link')}
+          {returnLink('text-link')}
           <p className="product-type">{item.type}</p>
           <h1>{item.name}</h1>
         </header>

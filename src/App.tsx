@@ -19,7 +19,7 @@ import { cartTotals, useCart } from './state/cart'
 import { useAccountCart } from './state/accountCart'
 import { useUi } from './state/ui'
 import { Empty, Image, Loading } from './components/ui'
-import { HomePage, ProductsPage, ProductDetailPage, productOriginForProduct, type ProductOrigin } from './pages/CatalogPages'
+import { HomePage, ProductsPage, ProductDetailPage, productOriginForProduct, comparisonDetailOriginForProduct, type ProductOrigin, type ComparisonDetailOrigin } from './pages/CatalogPages'
 import { AccountPage, CartPage, ProfilePage } from './pages/AccountPages'
 import { PreferencesPage } from './pages/PreferencesPage'
 import { FavoritesPage } from './pages/FavoritesPage'
@@ -90,6 +90,7 @@ export function App() {
   const location = useLocation()
   const detail = useMatch('/products/:id')
   const detailOrigin = productOriginForProduct(location.state?.catalogProductOrigin, detail?.params.id)
+  const returnOrigin = detailOrigin ?? comparisonDetailOriginForProduct(location.state?.comparisonDetailFrom, detail?.params.id)
   const catalogOrigin = detailOrigin?.theme === undefined && detailOrigin?.suggestionQuery === undefined ? detailOrigin : null
   const comparisonOrigin = location.pathname === '/products' ? location.pathname + location.search + location.hash :
     location.pathname === '/compare' && typeof location.state?.catalogCompareFrom === 'string' &&
@@ -118,19 +119,21 @@ export function App() {
     }
   }, [menu])
   const navigationType = useNavigationType()
-  const previousLocation = useRef<{ key: string; destination: string; productOrigin: ProductOrigin | null } | null>(null)
-  const [productReturn, setProductReturn] = useState<ProductOrigin | null>(null)
-  const currentProductReturn = productReturn?.key === location.key ? productReturn : null
+  const previousLocation = useRef<{ key: string; destination: string; productOrigin: ProductOrigin | ComparisonDetailOrigin | null } | null>(null)
+  const [productReturn, setProductReturn] = useState<ProductOrigin | ComparisonDetailOrigin | null>(null)
+  const currentReturn = productReturn?.key === location.key ? productReturn : null
+  const currentProductReturn = currentReturn && !('scrollLeft' in currentReturn) ? currentReturn : null
+  const currentComparisonReturn = currentReturn && 'scrollLeft' in currentReturn ? currentReturn : null
   useEffect(() => {
     const previous = previousLocation.current
     const destination = location.pathname + location.search + location.hash
-    previousLocation.current = { key: location.key, destination, productOrigin: detailOrigin }
+    previousLocation.current = { key: location.key, destination, productOrigin: returnOrigin }
     setMenu(false)
     const origin = previous?.productOrigin
     const returned = navigationType === 'POP' && origin && origin.key === location.key && origin.url === destination &&
       previous?.destination === `/products/${origin.productId}` ? origin : null
     setProductReturn(returned)
-    // Preserve the catalog viewport only on a return to the entry that opened the product.
+    // Preserve the viewport only on a return to the entry that opened the product.
     if (returned || previous?.destination === destination) return
     if (location.hash) {
       const target = document.getElementById(location.hash.slice(1))
@@ -152,7 +155,7 @@ export function App() {
     const repairedPage = navigationType === 'REPLACE' && previous && pageRepair?.fromLocationKey === previous.key &&
       pageRepair.destination === destination
     if (!focusedResults && !removedFilter && !repairedPage) window.scrollTo({ top: 0 })
-  }, [location.key, location.pathname, location.search, location.hash, navigationType, detailOrigin])
+  }, [location.key, location.pathname, location.search, location.hash, navigationType, returnOrigin])
   async function logout() {
     const submittedLocation = location.key
     const result = await ui.run(
@@ -258,7 +261,7 @@ export function App() {
             <Route path="/products/:id" element={<ProductDetailPage />} />
             <Route path="/markets/:id" element={<MarketDetailPage />} />
             <Route path="/orders/:id" element={<OrderDetailPage />} />
-            <Route path="/compare" element={<ComparePage />} />
+            <Route path="/compare" element={<ComparePage comparisonReturn={currentComparisonReturn} />} />
             <Route path="/recent" element={<RecentPage />} />
             <Route path="/discover" element={<Navigate replace to="/products" />} />
             <Route path="/notebook" element={<NotebookPage />} />

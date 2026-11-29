@@ -211,11 +211,97 @@ for (const width of [390, 1280, 1440, 1920]) test.describe(`${width}px 상세 �
 test('직접 연 상품 상세의 비교는 일반 목록으로 돌아간다', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 })
   await page.goto('/products/202')
+  await expect(page.getByRole('link', { name: '전체 주류 보기', exact: true })).toHaveAttribute('href', '/products')
+  await expect(page.getByRole('link', { name: '비교표로 돌아가기', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '비교 표본 202 비교 선택', exact: true }).click()
   await page.getByRole('link', { name: '선택한 상품 1개 비교하기', exact: true }).click()
   await expect(page).toHaveURL('/compare?productId=202')
   await expect(page.getByRole('link', { name: '상품 더 고르기', exact: true })).toHaveAttribute('href', '/products')
 })
+
+for (const [width, touch] of [[390, true], [390, false], [1440, false]]) test.describe(`${width}px ${touch ? '터치' : '키보드'} 비교표와 상품 상세 왕복`, () => {
+  test.use({ viewport: { width, height: 900 }, hasTouch: touch })
+  test('명시 링크로 원래 비교표와 선택 순서·최신 가격을 되찾는다', async ({ page, comparisonApi }) => {
+    const address = '/compare?productId=201&productId=203&productId=204&productId=202'
+    const activate = (control) => touch ? control.tap() : control.press('Enter')
+    await page.goto(address)
+    const region = page.getByRole('region', { name: '상품 비교 표', exact: true })
+    const lastLink = region.getByRole('link', { name: '비교 표본 202', exact: true })
+    await expect(cell(page, 202, 'price')).toHaveText('20,200원')
+    await lastLink.scrollIntoViewIfNeeded()
+    if (!touch) await lastLink.focus()
+    const scrollLeft = await region.evaluate((table) => table.scrollLeft)
+    if (width === 390) expect(scrollLeft).toBeGreaterThan(0)
+    await activate(lastLink)
+    await expect(page).toHaveURL('/products/202')
+    await expect(page.getByRole('heading', { name: '비교 표본 202', exact: true, level: 1 })).toBeVisible()
+    const back = page.getByRole('link', { name: '비교표로 돌아가기', exact: true })
+    await expect(back).toHaveAttribute('href', address)
+    comparisonApi.products.set(202, { ...product(202), price: 21200 })
+    await activate(back)
+    await expect(page).toHaveURL(address)
+    await expect(region.locator('thead h2')).toHaveText(['비교 표본 201', '비교 표본 203', '비교 표본 204', '비교 표본 202'])
+    await expect(cell(page, 202, 'price')).toHaveText('21,200원')
+    await expect.poll(() => region.evaluate((table) => table.scrollLeft)).toBe(scrollLeft)
+    await expect(lastLink).toBeInViewport()
+    if (!touch) await expect(lastLink).toBeFocused()
+    await expect(page.getByRole('link', { name: '상품 더 고르기', exact: true })).toHaveAttribute('href', '/products')
+    await page.goForward()
+    await expect(page).toHaveURL('/products/202')
+    await expect(back).toHaveAttribute('href', address)
+  })
+})
+
+for (const interruption of ['휠 이동', '다른 비교 항목 방문']) test(`늦은 비교표 조회가 ${interruption} 뒤 가로 위치와 초점을 되돌리지 않는다`, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 })
+  const address = '/compare?productId=201&productId=203&productId=204&productId=202'
+  await page.goto(address)
+  const region = page.getByRole('region', { name: '상품 비교 표', exact: true })
+  const lastLink = region.getByRole('link', { name: '비교 표본 202', exact: true })
+  await lastLink.scrollIntoViewIfNeeded()
+  await lastLink.press('Enter')
+  await expect(page.getByRole('heading', { name: '비교 표본 202', exact: true, level: 1 })).toBeVisible()
+  let release, started = false
+  const gate = new Promise((resolve) => { release = resolve })
+  await page.route('**/api/products/202', async (route) => {
+    started = true
+    await gate
+    await route.fallback()
+  })
+  try {
+    await page.getByRole('link', { name: '비교표로 돌아가기', exact: true }).press('Enter')
+    await expect(page).toHaveURL(address)
+    await expect.poll(() => started).toBe(true)
+    if (interruption === '휠 이동') {
+      await region.hover()
+      await page.mouse.wheel(-1200, 0)
+    } else {
+      await page.evaluate(() => {
+        history.pushState({ ...history.state, key: 'same-comparison-new-entry' }, '', location.href)
+        dispatchEvent(new PopStateEvent('popstate'))
+      })
+    }
+    await expect.poll(() => region.evaluate((table) => table.scrollLeft)).toBe(0)
+    release()
+    await expect(lastLink).toBeVisible()
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await expect(lastLink).not.toBeFocused()
+    expect(await region.evaluate((table) => table.scrollLeft)).toBe(0)
+  } finally { release() }
+})
+
+for (const from of ['/products?productId=202', '//example.test/compare?productId=202', '/compare?productId=201']) {
+  test(`현재 상품의 비교 주소가 아닌 ${from}는 일반 상세 복귀를 유지`, async ({ page }) => {
+    await page.addInitScript((url) => {
+      history.replaceState({ ...history.state, usr: { comparisonDetailFrom: {
+        url, productId: 202, key: 'comparison-entry', top: 200, scrollLeft: 0, keyboard: false,
+      } } }, '')
+    }, from)
+    await page.goto('/products/202')
+    await expect(page.getByRole('link', { name: '전체 주류 보기', exact: true })).toHaveAttribute('href', '/products')
+    await expect(page.getByRole('link', { name: '비교표로 돌아가기', exact: true })).toHaveCount(0)
+  })
+}
 
 test('목록·상세의 비교 선택은 필터 URL·Product7 장바구니를 보존하고 현재 값을 따로 조회', async ({ page, comparisonApi }) => {
   const url = '/products?minPriceKrw=0&tasteTag=dry%2Csweet&sort=name&page=1'
