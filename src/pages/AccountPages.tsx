@@ -400,6 +400,7 @@ export function AccountPage() {
   const [taste, setTaste] = useState<SignupPreferenceChoices>({ categories: [], targetAbvPercent: null })
   const [retryTaste, setRetryTaste] = useState<(SignupPreferenceChoices & { owner: string }) | null>(null)
   const [passwordVisible, setPasswordVisible] = useState(false)
+  const [passwordError, setPasswordError] = useState('')
   const passwordInput = useRef<HTMLInputElement>(null)
   const [check, setCheck] = useState({ id: '', available: false, message: '' })
   const latestJoinId = useRef(join.id)
@@ -419,6 +420,7 @@ export function AccountPage() {
   function switchMode(next: 'login' | 'join') {
     setMode(next)
     setNameError('')
+    setPasswordError('')
     setPasswordVisible(false)
   }
   async function authenticate(event: FormEvent) {
@@ -437,10 +439,13 @@ export function AccountPage() {
     }
     setNameError('')
     if (mode === 'join' && !validPassword(join.pass)) {
-      ui.error(new Error('비밀번호는 4~100자·UTF-8 최대72바이트로 입력해 주세요. 공백도 비밀번호에 포함됩니다.'))
-      passwordInput.current?.focus()
+      setPasswordError('비밀번호는 4~100자·UTF-8 최대72바이트로 입력해 주세요. 공백도 비밀번호에 포함됩니다.')
+      const input = passwordInput.current
+      input?.focus({ preventScroll: true })
+      input?.scrollIntoView({ block: 'center', behavior: 'instant' })
       return
     }
+    setPasswordError('')
     const credentials =
       mode === 'join'
         ? { id: join.id.trim(), pass: join.pass }
@@ -634,7 +639,8 @@ export function AccountPage() {
               ref={passwordInput}
               type={passwordVisible ? 'text' : 'password'}
               aria-label="비밀번호"
-              aria-describedby={mode === 'join' ? 'join-password-limit' : undefined}
+              aria-invalid={mode === 'join' && passwordError ? true : undefined}
+              aria-describedby={mode === 'join' ? (passwordError ? 'join-password-error join-password-limit' : 'join-password-limit') : undefined}
               className="form-control"
               autoComplete={
                 mode === 'login' ? 'current-password' : 'new-password'
@@ -644,17 +650,20 @@ export function AccountPage() {
               disabled={authenticating}
               required
               value={mode === 'login' ? login.pass : join.pass}
-              onChange={(e) =>
-                mode === 'login'
-                  ? setLogin({ ...login, pass: e.target.value })
-                  : setJoin({ ...join, pass: e.target.value })
-              }
+              onChange={(e) => {
+                if (mode === 'login') setLogin({ ...login, pass: e.target.value })
+                else {
+                  setJoin({ ...join, pass: e.target.value })
+                  setPasswordError('')
+                }
+              }}
             />
             <button type="button" className="btn btn-outline-dark" aria-controls="account-password"
               onClick={() => setPasswordVisible((visible) => !visible)}>
               {passwordVisible ? '비밀번호 숨기기' : '비밀번호 보기'}
             </button>
             </div>
+            {mode === 'join' && passwordError && <small id="join-password-error" className="danger-text" role="alert">{passwordError}</small>}
             {mode === 'join' && <small id="join-password-limit">4~100자·UTF-8 최대72바이트. 한글·이모지는 여러 바이트이며 공백도 그대로 포함됩니다. 현재 {new TextEncoder().encode(join.pass).byteLength}/72바이트</small>}
           </div>
           {mode === 'join' && <fieldset className="signup-taste" disabled={authenticating}>
