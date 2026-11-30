@@ -67,6 +67,11 @@ function number(value: string, label: string, price = false): number | null {
     )
   return Number(input)
 }
+export class PreferenceRangeOrderError extends Error {
+  constructor(readonly field: 'maxPriceKrw' | 'maxAbvPercent') {
+    super('반드시 지킬 범위의 최소값은 최대값보다 클 수 없습니다.')
+  }
+}
 export function buildPreferencePayload(
   draft: PreferenceDraft,
 ): ExplicitPreferences {
@@ -93,14 +98,15 @@ export function buildPreferencePayload(
     maxAbvPercent: number(draft.maxAbvPercent, '최대 도수'),
   }
   if (
-    (hardConstraints.minPriceKrw !== null &&
-      hardConstraints.maxPriceKrw !== null &&
-      hardConstraints.minPriceKrw > hardConstraints.maxPriceKrw) ||
-    (hardConstraints.minAbvPercent !== null &&
-      hardConstraints.maxAbvPercent !== null &&
-      hardConstraints.minAbvPercent > hardConstraints.maxAbvPercent)
+    hardConstraints.minPriceKrw !== null && hardConstraints.maxPriceKrw !== null &&
+    hardConstraints.minPriceKrw > hardConstraints.maxPriceKrw
   )
-    throw new Error('반드시 지킬 범위의 최소값은 최대값보다 클 수 없습니다.')
+    throw new PreferenceRangeOrderError('maxPriceKrw')
+  if (
+    hardConstraints.minAbvPercent !== null && hardConstraints.maxAbvPercent !== null &&
+    hardConstraints.minAbvPercent > hardConstraints.maxAbvPercent
+  )
+    throw new PreferenceRangeOrderError('maxAbvPercent')
   return {
     surveyStatus: 'COMPLETED',
     softPreferences: {
