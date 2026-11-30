@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiClientError } from '../services/api'
@@ -14,6 +14,7 @@ import {
   buildPreferencePayload,
   emptyPreferences,
   preferenceQueryKey,
+  PreferenceRangeOrderError,
   preferencesToDraft,
   signupPreferenceReviews,
   type PreferenceDraft,
@@ -27,6 +28,10 @@ const statusLabels: Record<SurveyStatus, string> = {
   NOT_STARTED: '아직 입력하지 않음',
   SKIPPED: '건너뜀',
   COMPLETED: '입력 완료',
+}
+const rangeErrorMessages = {
+  maxPriceKrw: '최대 가격은 최소 가격 이상이어야 합니다.',
+  maxAbvPercent: '최대 도수는 최소 도수 이상이어야 합니다.',
 }
 async function verifySignupOwner(user: User) {
   const current = await readSession()
@@ -136,6 +141,10 @@ function PreferenceForm({
     return preferencesToDraft(selected)
   })
   const [confirm, setConfirm] = useState<'SKIPPED' | 'NOT_STARTED' | null>(null)
+  const [rangeError, setRangeError] = useState<PreferenceRangeOrderError['field'] | null>(null)
+  const rangeErrorId = useId()
+  const maxPriceInput = useRef<HTMLInputElement>(null)
+  const maxAbvInput = useRef<HTMLInputElement>(null)
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -159,9 +168,15 @@ function PreferenceForm({
           ? buildPreferencePayload(submitted)
           : emptyPreferences(surveyStatus)
     } catch (error) {
-      ui.error(error)
+      if (error instanceof PreferenceRangeOrderError) {
+        setRangeError(error.field)
+        const input = error.field === 'maxPriceKrw' ? maxPriceInput.current : maxAbvInput.current
+        input?.focus({ preventScroll: true })
+        input?.scrollIntoView({ block: 'center', behavior: 'instant' })
+      } else ui.error(error)
       return
     }
+    setRangeError(null)
     const owner = usePreferenceWrites.getState().begin(user.id)
     if (!owner) return
     ui.clear()
@@ -218,12 +233,17 @@ function PreferenceForm({
     label: string,
     price = false,
   ) {
+    const error = key === rangeError ? rangeErrorMessages[rangeError] : null
+    const rangeMax = key === 'minPriceKrw' ? 'maxPriceKrw' : key === 'minAbvPercent' ? 'maxAbvPercent' : key
     return (
       <label className="field-group">
         <span>{label}</span>
         <input
+          ref={key === 'maxPriceKrw' ? maxPriceInput : key === 'maxAbvPercent' ? maxAbvInput : undefined}
           className="form-control"
           aria-label={label}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? rangeErrorId : undefined}
           type="number"
           min={0}
           max={price ? 2147483647 : 100}
@@ -232,8 +252,12 @@ function PreferenceForm({
             key === 'targetAbvPercent' ? '아직 모르겠어요' : '제한 없음'
           }
           value={draft[key]}
-          onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+          onChange={(e) => {
+            setDraft({ ...draft, [key]: e.target.value })
+            if (rangeMax === rangeError) setRangeError(null)
+          }}
         />
+        {error && <small id={rangeErrorId} className="danger-text" role="alert">{error}</small>}
       </label>
     )
   }
