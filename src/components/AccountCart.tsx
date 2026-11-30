@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { accountCartTotal, MAX_ACCOUNT_CART_ORDER_TOTAL, useAccountCart } from '../state/accountCart'
+import { accountCartTotal, MAX_ACCOUNT_CART_ORDER_TOTAL, parseAccountCartQuantity, useAccountCart } from '../state/accountCart'
 import { useCart, cartTotals } from '../state/cart'
 import type { AccountCartItem } from '../types'
 import { money } from '../utils/format'
@@ -11,12 +11,14 @@ type Account = ReturnType<typeof useAccountCart>
 function AccountLine({ item, account }: { item: AccountCartItem; account: Account }) {
   const product = item.currentProduct
   const draft = account.drafts[item.productId] ?? String(item.quantity)
-  const valid = /^\d+$/.test(draft) && Number(draft) >= 1 && Number(draft) <= 99
+  const quantity = parseAccountCartQuantity(draft)
+  const invalid = quantity === null
+  const quantityErrorId = useId()
   const unavailable = account.pending || account.loading || account.blocked || !!account.operation
-  const changed = Number(draft) !== item.quantity
+  const changed = quantity !== item.quantity
   function save(event: FormEvent) {
     event.preventDefault()
-    if (product && valid && !unavailable && changed) void account.quantity(item.productId, Number(draft))
+    if (product && quantity !== null && !unavailable && changed) void account.quantity(item.productId, quantity)
   }
   return <article className={`account-cart-row settings-card${product ? '' : ' account-cart-row-unavailable'}`}>
     <div className="purchase-item-name">
@@ -25,8 +27,14 @@ function AccountLine({ item, account }: { item: AccountCartItem; account: Accoun
       <p className="muted">{product ? `현재 병당 ${money(product.price)}원` : '삭제된 상품입니다. 주문하려면 이 항목을 제거해 주세요.'}</p>
     </div>
     {product && <form onSubmit={save} className="account-cart-quantity">
-      <label className="field-group"><span>수량</span><input className="form-control" type="number" min={1} max={99} step={1} aria-label={`${item.productName} 수량`} value={draft} disabled={account.pending} onChange={(event) => account.draft(item.productId, event.target.value)} /></label>
-      <button className={`btn ${changed && valid ? 'btn-dark' : 'btn-outline-dark'} btn-sm`} disabled={!valid || unavailable || !changed}>수량 저장</button>
+      <label className="field-group">
+        <span>수량</span>
+        <input className="form-control" type="number" min={1} max={99} step={1} aria-label={`${item.productName} 수량`}
+          aria-invalid={invalid || undefined} aria-describedby={invalid ? quantityErrorId : undefined}
+          value={draft} disabled={account.pending} onChange={(event) => account.draft(item.productId, event.target.value)} />
+        {invalid && <small id={quantityErrorId} className="danger-text">수량은 1~99 사이의 정수로 입력해 주세요.</small>}
+      </label>
+      <button className={`btn ${changed && !invalid ? 'btn-dark' : 'btn-outline-dark'} btn-sm`} disabled={invalid || unavailable || !changed}>수량 저장</button>
     </form>}
     <div className="purchase-item-total">
       <strong>{product ? `${money(product.price * item.quantity)}원` : '금액 미확인'}</strong>
@@ -47,7 +55,9 @@ export function AccountCartView({ account }: { account: Account }) {
   const unavailable = !account.ready || account.pending || account.loading || account.blocked || !!account.operation
   const total = data ? accountCartTotal(data.items) : null
   const missing = !!data && total === null
-  const unsaved = data?.items.some((item) => item.currentProduct !== null && Number(account.drafts[item.productId] ?? item.quantity) !== item.quantity)
+  const draftQuantity = (item: AccountCartItem) => parseAccountCartQuantity(account.drafts[item.productId] ?? String(item.quantity))
+  const invalidQuantity = data?.items.some((item) => item.currentProduct !== null && draftQuantity(item) === null)
+  const unsaved = data?.items.some((item) => item.currentProduct !== null && draftQuantity(item) !== item.quantity)
   const count = data?.items.reduce((sum, item) => sum + item.quantity, 0)
   const deviceCount = cartTotals(guest.items).count
   const requestLength = Array.from(guest.orderForm.orderTable).length
@@ -125,7 +135,8 @@ export function AccountCartView({ account }: { account: Account }) {
               <small>{requestLength}/20자 · 공백도 그대로 접수합니다.</small>
             </label>
             {missing && <p className="purchase-feedback" role="status">삭제된 상품을 제거한 뒤 주문해 주세요.</p>}
-            {unsaved && <p className="purchase-feedback" role="status">바꾼 수량을 먼저 저장한 뒤 주문해 주세요. 금액은 저장 수량 기준입니다.</p>}
+            {invalidQuantity ? <p className="purchase-feedback" role="status">수량을 1~99 사이의 정수로 고쳐 주세요.</p>
+              : unsaved && <p className="purchase-feedback" role="status">바꾼 수량을 먼저 저장한 뒤 주문해 주세요. 금액은 저장 수량 기준입니다.</p>}
             {overOrderLimit && <p className="purchase-feedback" role="status">주문 금액 한도를 넘었습니다. 수량을 줄이거나 상품을 빼 주세요.</p>}
             {requestLength > 20 && <p className="purchase-feedback" role="status">요청 사항을 20자 이내로 줄여 주세요.</p>}
             <button ref={checkoutButton} className="btn btn-gold btn-wide" disabled={checkoutBlocked}>{total === null ? '금액 미확인 · 주문할 수 없음' : `${money(total)}원 주문하기`}</button>

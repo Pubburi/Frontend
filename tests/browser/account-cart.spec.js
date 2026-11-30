@@ -344,6 +344,58 @@ test('미저장 수량이 있는 주문은 버튼과 다른submit 경로 모두 
   await expect(page.getByRole('alert')).toHaveCount(0); await expect(page.getByText(/바꾼 수량을 먼저 저장한 뒤 주문해 주세요/)).toHaveCount(0)
 })
 
+for (const width of [390, 1440]) test(`계정 장바구니 ${width}px는 잘못된 수량을 안내하고 정정·저장한 값으로만 주문`, async ({ page, cartApi: s }) => {
+  s.carts.member = { version: 1, items: [row(8, 2)] }
+  await page.setViewportSize({ width, height: 844 })
+  await page.goto('/cart')
+  const quantity = own(page).getByRole('spinbutton', { name: '카트 표본 8 수량', exact: true })
+  const save = own(page).getByRole('button', { name: '수량 저장', exact: true })
+  const checkout = page.locator('.checkout-form')
+  const oldTotal = checkout.getByRole('button', { name: '10,000원 주문하기', exact: true })
+  const invalidHint = checkout.getByText('수량을 1~99 사이의 정수로 고쳐 주세요.', { exact: true })
+  const unsavedHint = checkout.getByText(/바꾼 수량을 먼저 저장한 뒤 주문해 주세요/)
+  const request = checkout.getByLabel('테이블·요청 사항', { exact: true })
+  const writes = () => s.calls.filter((call) => call.path.startsWith('/api/users/me/cart') && call.method !== 'GET')
+  await checkout.getByLabel('주문 방식', { exact: true }).selectOption('OFFLINE')
+  await request.fill('창가 요청')
+  await expect(oldTotal).toBeEnabled()
+
+  for (const draft of ['2e0', '2.0', '0', '100', '']) {
+    await quantity.fill(draft)
+    await expect(quantity).toHaveValue(draft)
+    await expect(quantity).toHaveAttribute('aria-invalid', 'true')
+    await expect(quantity).toHaveAccessibleDescription('수량은 1~99 사이의 정수로 입력해 주세요.')
+    await expect(own(page).getByText('수량은 1~99 사이의 정수로 입력해 주세요.', { exact: true })).toBeVisible()
+    await expect(invalidHint).toBeVisible()
+    await expect(unsavedHint).toHaveCount(0)
+    await expect(save).toBeDisabled()
+    await expect(oldTotal).toBeDisabled()
+    await checkout.evaluate((form) => form.requestSubmit())
+    expect(writes()).toHaveLength(0)
+  }
+  expect(s.carts.member).toEqual({ version: 1, items: [row(8, 2)] })
+  await expect(request).toHaveValue('창가 요청')
+
+  await quantity.fill('3')
+  await expect(quantity).not.toHaveAttribute('aria-invalid')
+  await expect(quantity).not.toHaveAttribute('aria-describedby')
+  await expect(invalidHint).toHaveCount(0)
+  await expect(unsavedHint).toBeVisible()
+  await expect(oldTotal).toBeDisabled()
+  await save.press('Enter')
+  const updatedTotal = checkout.getByRole('button', { name: '15,000원 주문하기', exact: true })
+  await expect(updatedTotal).toBeEnabled()
+  await expect(request).toHaveValue('창가 요청')
+  await expect(unsavedHint).toHaveCount(0)
+  await updatedTotal.press('Enter')
+  await expect(page).toHaveURL('/orders/90')
+  expect(writes()).toMatchObject([
+    { method: 'PUT', path: '/api/users/me/cart/items/8', body: { quantity: 3, expectedVersion: 1 } },
+    { method: 'POST', path: '/api/users/me/cart/checkout', body: { items: [{ productId: 8, quantity: 3 }], orderType: 'OFFLINE', orderTable: '창가 요청', expectedTotalPrice: 15000, expectedVersion: 2 } },
+  ])
+  expect(s.orders).toMatchObject([{ totalPrice: 15000, details: [{ productId: 8, quantity: 3 }] }])
+})
+
 test('가격이 바뀐 주문은 최신 금액과 기존 요청을 유지하고 Enter로 다시 확인한다', async ({ page, cartApi: s }) => {
   s.carts.member = { version: 1, items: [row(8, 2)] }
   await page.goto('/cart')

@@ -34,6 +34,11 @@ export function accountCartTotal(items: AccountCart['items']): number | null {
   return total
 }
 export const MAX_ACCOUNT_CART_ORDER_TOTAL = 2_147_483_647
+export function parseAccountCartQuantity(draft: string): number | null {
+  if (!/^\d+$/.test(draft)) return null
+  const quantity = Number(draft)
+  return quantity >= 1 && quantity <= 99 ? quantity : null
+}
 interface State {
   scope: Scope | null; mode: 'account' | 'guest' | 'unknown'; ready: boolean; legacy: boolean
   data: AccountCart | null; loading: boolean; pending: boolean; blocked: boolean; error: string; operation: Operation | null
@@ -224,7 +229,7 @@ export function createAccountCart(client: QueryClient) {
       async checkout(expectedTotalPrice) {
         const { data, drafts, scope } = get()
         if (!canSubmit() || !data?.items.length || expectedTotalPrice > MAX_ACCOUNT_CART_ORDER_TOTAL || accountCartTotal(data.items) !== expectedTotalPrice) return null
-        if (data.items.some((item) => Number(drafts[item.productId] ?? item.quantity) !== item.quantity)) return null
+        if (data.items.some((item) => parseAccountCartQuantity(drafts[item.productId] ?? String(item.quantity)) !== item.quantity)) return null
         const form = cartStore.getState().orderForm
         if (Array.from(form.orderTable).length > 20 || !['TAKEOUT', 'ONLINE', 'OFFLINE'].includes(form.orderType)) {
           useUi.getState().error(new Error('주문 방식과 요청 사항을 확인해 주세요. 요청은20자까지 입력할 수 있습니다.')); return null
