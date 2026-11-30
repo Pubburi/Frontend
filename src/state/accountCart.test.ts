@@ -129,9 +129,15 @@ describe('account cart ownership and exact operations', () => {
     vi.mocked(api.resolveCartOperation).mockResolvedValueOnce({ operationId: intent.operationId, replayed: false, status: 'RETIRED', orderId: null, cart: { version: 1, items: [] } }); await store.getState().resolve()
     expect(api.resolveCartOperation).toHaveBeenCalledWith('member', intent.operationId, { kind: 'MERGE', items: [{ productId: 7, quantity: 2 }], orderType: null, orderTable: null }); expect(cartStore.getState().items[0].quantity).toBe(2); expect(store.getState().operation).toBeNull()
   })
-  it('guards unsaved quantity and order validity at the checkout function, not just the button', async () => {
+  it('guards invalid or unsaved quantity and order validity at the checkout function', async () => {
     const { store } = ready(); vi.mocked(api.accountCart).mockResolvedValueOnce({ version: 2, items: [row(2)] }); await store.getState().load()
-    store.getState().draft(7, '3'); await store.getState().checkout(0); expect(api.cartOperation).not.toHaveBeenCalled(); expect(store.getState().drafts[7]).toBe('3'); expect(useUi.getState().notice).toBeNull()
+    for (const draft of ['3', '2e0', '2.0', '0', '100', '']) {
+      store.getState().draft(7, draft)
+      expect(await store.getState().checkout(0)).toBeNull()
+      expect(api.cartOperation).not.toHaveBeenCalled()
+      expect(store.getState().drafts[7]).toBe(draft)
+      expect(useUi.getState().notice).toBeNull()
+    }
     store.getState().draft(7, '2'); cartStore.getState().setOrderForm({ orderTable: '가'.repeat(21) }); await store.getState().checkout(0); expect(api.cartOperation).not.toHaveBeenCalled()
   })
   it('blocks a displayed total outside the provider order amount range', async () => {
